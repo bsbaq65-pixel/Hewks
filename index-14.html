@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>AI DETECTOR</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&display=swap');
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#000;touch-action:none;-webkit-user-select:none;user-select:none;font-family:'Orbitron',monospace;}
+  video{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;}
+  canvas{position:absolute;top:0;left:0;width:100%;height:100%;display:block;}
+
+  /* HUD углы */
+  #hud{position:fixed;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:10;}
+  .corner{position:absolute;width:28px;height:28px;border-style:solid;border-color:#00ff88;}
+  .tl{top:8px;left:8px;border-width:2px 0 0 2px;}
+  .tr{top:8px;right:8px;border-width:2px 2px 0 0;}
+  .bl{bottom:130px;left:8px;border-width:0 0 2px 2px;}
+  .br{bottom:130px;right:8px;border-width:0 2px 2px 0;}
+
+  #topBar{position:absolute;top:12px;left:44px;right:44px;display:flex;justify-content:space-between;align-items:flex-start;}
+  #sysInfo{color:#00ff88;font-size:9px;line-height:1.9;text-shadow:0 0 8px #00ff88;}
+  #detCount{
+    background:rgba(0,255,136,0.1);border:1px solid #00ff88;
+    color:#00ff88;font-size:22px;font-weight:900;
+    padding:4px 12px;text-align:center;
+    text-shadow:0 0 12px #00ff88;min-width:48px;
+  }
+  #detLabel{font-size:8px;text-align:center;color:#00ff88;opacity:0.7;}
+
+  /* Статус загрузки */
+  #loader{
+    position:fixed;top:0;left:0;width:100%;height:100%;
+    background:#000;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;z-index:50;
+    gap:16px;
+  }
+  #loader h2{color:#00ff88;font-size:13px;letter-spacing:4px;text-shadow:0 0 20px #00ff88;margin:0;}
+  #loadBar{width:60%;height:3px;background:#001a0d;border-radius:2px;overflow:hidden;}
+  #loadFill{height:100%;background:#00ff88;width:0%;transition:width 0.3s;box-shadow:0 0 8px #00ff88;}
+  #loadMsg{color:#004422;font-size:9px;letter-spacing:2px;}
+  .spin{width:36px;height:36px;border:2px solid #001a0d;border-top:2px solid #00ff88;border-radius:50%;animation:sp 0.7s linear infinite;}
+  @keyframes sp{to{transform:rotate(360deg);}}
+
+  /* Список обнаруженных объектов */
+  #detList{
+    position:absolute;bottom:130px;left:50%;transform:translateX(-50%);
+    display:flex;flex-wrap:wrap;gap:4px;justify-content:center;
+    max-width:95%;pointer-events:none;
+  }
+  .detTag{
+    font-size:9px;padding:2px 7px;border-radius:2px;
+    border:1px solid;white-space:nowrap;
+    animation:fadeIn 0.2s ease;
+  }
+  @keyframes fadeIn{from{opacity:0;transform:scale(0.8);}to{opacity:1;transform:scale(1);}}
+
+  /* Нижняя панель */
+  #panel{
+    position:fixed;bottom:0;left:0;width:100%;
+    background:rgba(0,0,0,0.92);border-top:1px solid #00ff88;
+    z-index:20;padding:10px 12px;padding-bottom:calc(10px + env(safe-area-inset-bottom));
+  }
+  #panel .row{display:flex;gap:6px;align-items:center;margin-bottom:6px;}
+  #panel .row:last-child{margin-bottom:0;}
+  button{
+    background:rgba(0,0,0,0.9);border:1px solid #00ff88;color:#00ff88;
+    padding:7px 11px;font-family:'Orbitron';font-size:8px;
+    cursor:pointer;letter-spacing:1px;touch-action:manipulation;
+    -webkit-tap-highlight-color:transparent;flex-shrink:0;
+  }
+  button:active,button.active{background:#00ff88;color:#000;}
+  .slider-wrap{flex:1;display:flex;align-items:center;gap:6px;}
+  .slider-wrap label{font-size:8px;color:#00ff88;opacity:0.7;white-space:nowrap;}
+  input[type=range]{flex:1;height:3px;-webkit-appearance:none;background:rgba(0,255,136,0.15);border-radius:2px;outline:none;}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;border-radius:50%;background:#00ff88;box-shadow:0 0 6px #00ff88;}
+  .val{font-size:9px;color:#00ff88;min-width:28px;text-align:right;}
+
+  /* Скан-линия анимация */
+  #scanLine{
+    position:absolute;top:0;left:0;width:100%;height:3px;
+    background:linear-gradient(transparent,rgba(0,255,136,0.4),transparent);
+    animation:scan 3s linear infinite;pointer-events:none;
+  }
+  @keyframes scan{from{top:-3px;}to{top:100%;}}
+</style>
+</head>
+<body>
+<video id="video" autoplay playsinline muted></video>
+<canvas id="c"></canvas>
+
+<div id="hud">
+  <div class="corner tl"></div>
+  <div class="corner tr"></div>
+  <div class="corner bl"></div>
+  <div class="corner br"></div>
+  <div id="topBar">
+    <div id="sysInfo">
+      AI DETECTOR v1.0<br>
+      <span id="fpsEl">FPS: --</span><br>
+      <span id="modelEl">MODEL: LOADING</span>
+    </div>
+    <div>
+      <div id="detCount">0</div>
+      <div id="detLabel">OBJECTS</div>
+    </div>
+  </div>
+  <div id="detList"></div>
+  <div id="scanLine"></div>
+</div>
+
+<!-- Загрузка -->
+<div id="loader">
+  <h2>INITIALIZING AI</h2>
+  <div class="spin"></div>
+  <div id="loadBar"><div id="loadFill"></div></div>
+  <div id="loadMsg">LOADING TENSORFLOW...</div>
+</div>
+
+<div id="panel">
+  <div class="row">
+    <button onclick="switchCam('environment')" id="btnEnv" class="active">📷 REAR</button>
+    <button onclick="switchCam('user')" id="btnUser">🤳 FRONT</button>
+    <button onclick="toggleLabels()" id="btnLbl">🏷 LABELS</button>
+    <button onclick="toggleScan()" id="btnScan" class="active">📡 SCAN</button>
+  </div>
+  <div class="row">
+    <div class="slider-wrap">
+      <label>CONFIDENCE</label>
+      <input type="range" id="confSlider" min="10" max="90" value="40"
+        oninput="minConf=this.value/100;document.getElementById('confVal').textContent=this.value+'%'">
+      <span class="val" id="confVal">40%</span>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+<script>
+const video   = document.getElementById('video');
+const canvas  = document.getElementById('c');
+const ctx     = canvas.getContext('2d');
+const loader  = document.getElementById('loader');
+const loadMsg = document.getElementById('loadMsg');
+const loadFill= document.getElementById('loadFill');
+const fpsEl   = document.getElementById('fpsEl');
+const modelEl = document.getElementById('modelEl');
+const detCount= document.getElementById('detCount');
+const detList = document.getElementById('detList');
+
+let W=640,H=480,facing='environment';
+let currentStream=null,model=null;
+let minConf=0.4;
+let showLabels=true,showScan=true;
+let fc=0,fpsT=0,fps=0;
+let running=false;
+let lastPredictions=[];
+
+// ── ЦВЕТА ПО КЛАССАМ ────────────────────────────────
+const CLASS_COLORS = {
+  person:'#00ff88',     car:'#ff4444',       bicycle:'#ffaa00',
+  motorcycle:'#ffaa00', bus:'#ff4444',        truck:'#ff4444',
+  cat:'#ff88ff',        dog:'#ff88ff',        bird:'#88ffff',
+  horse:'#ffcc44',      cow:'#ffcc44',        sheep:'#ffcc44',
+  elephant:'#ff8844',   bear:'#ff8844',       zebra:'#ffffff',
+  giraffe:'#ffcc00',    backpack:'#88aaff',   umbrella:'#88aaff',
+  handbag:'#88aaff',    tie:'#88aaff',        suitcase:'#88aaff',
+  bottle:'#44ffaa',     cup:'#44ffaa',        fork:'#44ffaa',
+  knife:'#ff4466',      spoon:'#44ffaa',      bowl:'#44ffaa',
+  banana:'#ffee00',     apple:'#ff4444',      sandwich:'#ffcc88',
+  orange:'#ff8800',     pizza:'#ffcc44',      donut:'#ff88aa',
+  cake:'#ffaacc',       chair:'#aaaaff',      couch:'#aaaaff',
+  bed:'#aaaaff',        laptop:'#00ccff',     mouse:'#00ccff',
+  keyboard:'#00ccff',   cell_phone:'#00ccff', book:'#88ff88',
+  clock:'#ffff44',      scissors:'#ff6644',   teddy_bear:'#ff88cc',
+  tv:'#4488ff',         remote:'#4488ff',
+};
+function getColor(cls){ return CLASS_COLORS[cls]||'#00ff88'; }
+
+// ── РУССКИЕ НАЗВАНИЯ ────────────────────────────────
+const RU = {
+  person:'ЧЕЛОВЕК',car:'МАШИНА',bicycle:'ВЕЛОСИПЕД',motorcycle:'МОТОЦИКЛ',
+  airplane:'САМОЛЁТ',bus:'АВТОБУС',train:'ПОЕЗД',truck:'ГРУЗОВИК',
+  boat:'ЛОДКА',traffic_light:'СВЕТОФОР',stop_sign:'ЗНАК СТОП',
+  cat:'КОТ',dog:'СОБАКА',bird:'ПТИЦА',horse:'ЛОШАДЬ',cow:'КОРОВА',
+  sheep:'ОВЦА',elephant:'СЛОН',bear:'МЕДВЕДЬ',zebra:'ЗЕБРА',giraffe:'ЖИРАФ',
+  backpack:'РЮКЗАК',umbrella:'ЗОНТ',handbag:'СУМКА',tie:'ГАЛСТУК',
+  suitcase:'ЧЕМОДАН',bottle:'БУТЫЛКА',cup:'ЧАШКА',fork:'ВИЛКА',
+  knife:'НОЖ',spoon:'ЛОЖКА',bowl:'ТАРЕЛКА',banana:'БАНАН',apple:'ЯБЛОКО',
+  sandwich:'БУТЕРБРОД',orange:'АПЕЛЬСИН',pizza:'ПИЦЦА',donut:'ПОНЧИК',
+  cake:'ТОРТ',chair:'СТУЛ',couch:'ДИВАН',bed:'КРОВАТЬ',laptop:'НОУТБУК',
+  mouse:'МЫШЬ',keyboard:'КЛАВИАТУРА',cell_phone:'ТЕЛЕФОН',book:'КНИГА',
+  clock:'ЧАСЫ',scissors:'НОЖНИЦЫ',teddy_bear:'ИГРУШКА',tv:'ТЕЛЕВИЗОР',
+  remote:'ПУЛЬТ',sports_ball:'МЯЧ',kite:'ЗМЕЙ',baseball_bat:'БИТА',
+  skateboard:'СКЕЙТ',surfboard:'ДОСКА',wine_glass:'БОКАЛ',
+  potted_plant:'РАСТЕНИЕ',vase:'ВАЗА',toothbrush:'ЩЁТКА',
+};
+function getRu(cls){ return RU[cls]||cls.toUpperCase().replace('_',' '); }
+
+// ── ЗАГРУЗКА МОДЕЛИ ──────────────────────────────────
+async function loadModel(){
+  loadMsg.textContent='LOADING TENSORFLOW...';
+  loadFill.style.width='20%';
+  await tf.ready();
+
+  loadMsg.textContent='DOWNLOADING COCO-SSD MODEL...';
+  loadFill.style.width='50%';
+
+  model = await cocoSsd.load({ base:'lite_mobilenet_v2' });
+
+  loadMsg.textContent='STARTING CAMERA...';
+  loadFill.style.width='80%';
+
+  await startCamera(facing);
+
+  loadFill.style.width='100%';
+  await new Promise(r=>setTimeout(r,300));
+  loader.style.display='none';
+  modelEl.textContent='MODEL: COCO-SSD';
+  running=true;
+  detectLoop();
+}
+
+// ── КАМЕРА ───────────────────────────────────────────
+async function startCamera(f){
+  facing=f;
+  if(currentStream) currentStream.getTracks().forEach(t=>t.stop());
+  const stream=await navigator.mediaDevices.getUserMedia({
+    video:{facingMode:f,width:{ideal:640},height:{ideal:480}}
+  });
+  video.srcObject=stream;
+  await new Promise(r=>{video.onloadedmetadata=r;});
+  video.play();
+  W=video.videoWidth||640; H=video.videoHeight||480;
+  canvas.width=W; canvas.height=H;
+
+  document.getElementById('btnEnv').classList.toggle('active',f==='environment');
+  document.getElementById('btnUser').classList.toggle('active',f==='user');
+}
+
+function switchCam(f){ startCamera(f); }
+
+// ── DETECTION LOOP ───────────────────────────────────
+let detecting=false;
+async function detectLoop(){
+  if(!running||!model)return;
+  requestAnimationFrame(detectLoop);
+
+  // FPS
+  fc++;
+  const now=performance.now();
+  if(now-fpsT>=1000){fps=fc;fc=0;fpsT=now;fpsEl.textContent=`FPS: ${fps}`;}
+
+  // Рендер
+  drawFrame();
+
+  // Детекция каждые 3 кадра (производительность)
+  if(!detecting && fc%3===0){
+    detecting=true;
+    try{
+      lastPredictions=await model.detect(video,10,minConf);
+    }catch(e){}
+    detecting=false;
+  }
+}
+
+// ── РИСОВАНИЕ ────────────────────────────────────────
+function drawFrame(){
+  ctx.clearRect(0,0,W,H);
+
+  // Видео
+  ctx.save();
+  if(facing==='user'){ctx.translate(W,0);ctx.scale(-1,1);}
+  ctx.drawImage(video,0,0,W,H);
+  ctx.restore();
+
+  // Лёгкое затемнение для контраста рамок
+  ctx.fillStyle='rgba(0,0,0,0.08)';
+  ctx.fillRect(0,0,W,H);
+
+  const preds=lastPredictions;
+  detCount.textContent=preds.length;
+
+  // Теги снизу
+  const tags=[];
+  preds.forEach(p=>{
+    if(p.score<minConf)return;
+    const [x,y,w,h]=p.bbox;
+    const bx=facing==='user'?W-x-w:x;
+    const color=getColor(p.class);
+    const conf=Math.round(p.score*100);
+    const label=getRu(p.class);
+
+    drawBox(bx,y,w,h,color,label,conf);
+    tags.push({label,color,conf});
+  });
+
+  // Список тегов
+  detList.innerHTML=tags.map(t=>
+    `<div class="detTag" style="color:${t.color};border-color:${t.color};background:${t.color}18">${t.label} ${t.conf}%</div>`
+  ).join('');
+}
+
+function drawBox(x,y,w,h,color,label,conf){
+  const lw=2;
+  const cs=14; // corner size
+
+  ctx.strokeStyle=color;
+  ctx.lineWidth=lw;
+  ctx.shadowColor=color;
+  ctx.shadowBlur=8;
+
+  // Угловые скобки вместо полного прямоугольника
+  // Верхний левый
+  ctx.beginPath();ctx.moveTo(x+cs,y);ctx.lineTo(x,y);ctx.lineTo(x,y+cs);ctx.stroke();
+  // Верхний правый
+  ctx.beginPath();ctx.moveTo(x+w-cs,y);ctx.lineTo(x+w,y);ctx.lineTo(x+w,y+cs);ctx.stroke();
+  // Нижний левый
+  ctx.beginPath();ctx.moveTo(x,y+h-cs);ctx.lineTo(x,y+h);ctx.lineTo(x+cs,y+h);ctx.stroke();
+  // Нижний правый
+  ctx.beginPath();ctx.moveTo(x+w-cs,y+h);ctx.lineTo(x+w,y+h);ctx.lineTo(x+w,y+h-cs);ctx.stroke();
+
+  // Полупрозрачная заливка
+  ctx.fillStyle=color+'18';
+  ctx.fillRect(x,y,w,h);
+
+  ctx.shadowBlur=0;
+
+  if(!showLabels)return;
+
+  // Лейбл
+  const txt=`${label}  ${conf}%`;
+  const fontSize=11;
+  ctx.font=`${fontSize}px Orbitron,monospace`;
+  const tw=ctx.measureText(txt).width;
+  const pad=5;
+  const lh=fontSize+pad*2;
+  const lx=x, ly=y-lh;
+
+  ctx.fillStyle=color;
+  ctx.fillRect(lx,Math.max(0,ly),tw+pad*2,lh);
+
+  ctx.fillStyle='#000';
+  ctx.font=`bold ${fontSize}px Orbitron,monospace`;
+  ctx.textBaseline='middle';
+  ctx.fillText(txt,lx+pad,Math.max(lh/2,ly+lh/2));
+  ctx.textBaseline='alphabetic';
+
+  // Линия от лейбла к боксу
+  if(ly>=0){
+    ctx.beginPath();
+    ctx.moveTo(lx,y);ctx.lineTo(lx+20,y);
+    ctx.strokeStyle=color;ctx.lineWidth=1;
+    ctx.shadowColor=color;ctx.shadowBlur=4;ctx.stroke();ctx.shadowBlur=0;
+  }
+}
+
+// ── КНОПКИ ───────────────────────────────────────────
+function toggleLabels(){
+  showLabels=!showLabels;
+  document.getElementById('btnLbl').classList.toggle('active',showLabels);
+}
+function toggleScan(){
+  showScan=!showScan;
+  document.getElementById('btnScan').classList.toggle('active',showScan);
+  document.getElementById('scanLine').style.display=showScan?'block':'none';
+}
+
+// ── СТАРТ ────────────────────────────────────────────
+loadModel();
+</script>
+</body>
+</html>
